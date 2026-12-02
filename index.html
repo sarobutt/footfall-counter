@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111418">
+<title>Footfall Counter</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm operations tool left running all day, then read like a report
+   IDEA: a doorway clicker counter, made automatic, with a shift report behind it
+   PICTURE: Counter = the live camera with the yellow count line; Dashboard = the footfall bar chart
+   COLOUR and TYPE: charcoal ground, signal yellow line and bars, teal accents; Archivo
+   LAYOUT: tablet landscape = main area left, panel right; portrait stacks */
+:root{--bg:#111418;--panel:#1a1f25;--deep:#12161b;--line:#2a313a;--ink:#eef1f4;--mute:#9aa5b1;--y:#ffd23f;--t:#2ec4b6}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+.top{display:flex;align-items:center;gap:12px 20px;padding:10px max(2vw,14px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{margin:0;font-size:22px;font-weight:800;letter-spacing:-.01em;margin-right:auto}
+.tabs{display:flex;gap:6px}
+.tabs button{border-radius:999px}
+.tabs button[aria-current=page]{background:var(--ink);color:#111;border-color:var(--ink)}
+.status{color:var(--mute);font-size:15px;white-space:nowrap}
+.status.live::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff4d4d;margin-right:8px;vertical-align:1px;animation:p 1.6s infinite}
+@keyframes p{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.status.live::before{animation:none}}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;padding:16px max(2vw,14px)}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.view{position:relative;width:100%;aspect-ratio:4/3;background:#000;border-radius:12px;overflow:hidden;touch-action:none}
+.view video,.view canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.view video{object-fit:fill}
+.view.drawing canvas{cursor:crosshair;outline:3px solid var(--y);outline-offset:-3px}
+.placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute);font-size:17px}
+.controls,.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button,select,input{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:8px 14px;font-size:16px}
+input,select{background:var(--deep)}
+button{cursor:pointer;font-weight:600}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+button.primary{background:var(--y);color:#15130a;border-color:var(--y)}
+button.danger{border-color:#7a2d2d;color:#ff9b9b}
+button:active{transform:translateY(1px)}
+.hint{color:var(--mute);font-size:14px;margin:10px 0 0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.big{background:var(--deep);border-radius:10px;padding:12px 16px}
+.big span{display:block;color:var(--mute);font-size:14px}
+.big b{display:block;font-size:clamp(52px,8vw,88px);line-height:1;font-weight:800;color:var(--y);font-variant-numeric:tabular-nums}
+.meta{display:flex;justify-content:space-between;gap:8px;color:var(--mute);font-size:14px;margin-top:10px;flex-wrap:wrap}
+.btns button{flex:1 1 120px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute);margin-top:14px}
+h2{font-size:17px;margin:20px 0 8px;font-weight:700}
+details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;font-weight:600;min-height:32px}
+.set{display:grid;gap:12px;margin-top:10px}
+.set label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+input[type=range]{width:100%;accent-color:var(--y);min-height:32px;padding:0;background:none;border:0}
+/* dashboard */
+.dash{padding:16px max(2vw,14px);max-width:1400px;margin:0 auto}
+.filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.filters label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}
+@media(max-width:900px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.presets button{border-radius:999px;padding:6px 14px}
+.kpis{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;margin-top:16px}
+@media(max-width:900px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.kpis .k1{grid-column:1/-1}}
+@media(max-width:520px){.kpis{grid-template-columns:minmax(0,1fr)}}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi span{display:block;color:var(--mute);font-size:14px}
+.kpi b{display:block;font-size:clamp(26px,3vw,36px);font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums}
+.kpi.k1 b{font-size:clamp(44px,6vw,72px);color:var(--y);line-height:1}
+.kpi small{color:var(--mute);font-size:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px}
+.card h2{margin:0 0 4px}
+.readout{color:var(--mute);font-size:14px;min-height:21px}
+.fig{position:relative;height:320px;margin-top:8px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:16px}
+@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+.hrs{display:grid;gap:4px;margin-top:8px}
+.hr{display:grid;grid-template-columns:58px minmax(0,1fr) 52px;gap:8px;align-items:center;font-size:14px;font-variant-numeric:tabular-nums}
+.hr i{display:block;height:14px;border-radius:4px;background:var(--t)}
+.hr .n{text-align:right}
+.tablewrap{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{position:sticky;top:0;background:var(--deep);color:var(--mute);font-weight:600;font-size:13px}
+.empty{color:var(--mute);padding:16px;text-align:center}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#111;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Footfall Counter</h1>
+  <nav class="tabs">
+    <button id="tabCounter" aria-current="page">Counter</button>
+    <button id="tabDash">Dashboard</button>
+  </nav>
+  <span id="status" class="status">Camera off</span>
+</header>
+
+<main class="grid" id="counterView">
+  <section>
+    <div class="view" id="view">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div class="placeholder" id="placeholder">Fix the tablet so it faces where people walk past, then press&nbsp;<b>Start camera</b>.</div>
+    </div>
+    <div class="controls">
+      <button id="startBtn" class="primary">Start camera</button>
+      <button id="lineBtn">Draw count line</button>
+      <select id="camSel" aria-label="Camera"><option value="">Rear camera</option></select>
+    </div>
+    <p class="hint" id="hint">Anyone who walks across the yellow line, from left or right, is counted once.</p>
+  </section>
+
+  <aside class="panel">
+    <div class="big"><span>Footfall today</span><b id="tToday">0</b></div>
+    <div class="meta"><span id="lastHour">0 in the last hour</span><span id="inView">0 people in view</span><span id="fps"></span></div>
+    <div class="btns">
+      <button id="addOne">+1 person</button><button id="undo">Undo last</button>
+    </div>
+    <label class="f">Location name (goes in the CSV)<input type="text" id="loc" maxlength="60"></label>
+    <details>
+      <summary>Detection settings</summary>
+      <div class="set">
+        <label>Detection confidence: <span id="confVal"></span><input type="range" id="conf" min="0.3" max="0.8" step="0.05"></label>
+        <label>Point that must cross the line<select id="point"><option value="centre">Centre of the person</option><option value="feet">Feet (best when people are close to the camera)</option></select></label>
+        <label>Detections per second<select id="fpsSel"><option value="5">5 (saves battery)</option><option value="10">10</option><option value="15">15 (fast walkers)</option></select></label>
+        <label>Detector<select id="modelSel"><option value="lite_mobilenet_v2">Fast (most tablets)</option><option value="mobilenet_v2">Accurate (newer tablets)</option></select></label>
+        <button id="resetLine">Reset line to the middle</button>
+      </div>
+    </details>
+  </aside>
+</main>
+
+<main class="dash" id="dashView" hidden>
+  <div class="filters">
+    <label>From date<input type="date" id="fFrom"></label>
+    <label>To date<input type="date" id="fTo"></label>
+    <label>From time<select id="fH0"></select></label>
+    <label>To time<select id="fH1"></select></label>
+    <label>Group by<select id="fStep">
+      <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="1440">Day</option></select></label>
+  </div>
+  <div class="presets">
+    <button data-p="today">Today</button><button data-p="yesterday">Yesterday</button>
+    <button data-p="7">Last 7 days</button><button data-p="30">Last 30 days</button>
+    <button data-p="month">This month</button><button data-p="all">All data</button>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi k1"><span>Footfall in selected period</span><b id="kTotal">0</b><small id="kRange"></small></div>
+    <div class="kpi"><span>Busiest period</span><b id="kPeak">–</b><small id="kPeakWhen"></small></div>
+    <div class="kpi"><span>Average per hour</span><b id="kAvg">0</b><small id="kHours"></small></div>
+    <div class="kpi"><span>Days with data</span><b id="kDays">0</b><small id="kDayAvg"></small></div>
+  </div>
+
+  <div class="card">
+    <h2>Footfall over time</h2>
+    <div class="readout" id="readout">Tap or hover over a bar to see its count.</div>
+    <div class="fig"><svg id="chart" role="img" aria-label="Footfall over time"></svg></div>
+  </div>
+
+  <div class="two">
+    <div class="card">
+      <h2>Busiest hours of the day</h2>
+      <div class="readout">Total for each hour, added up across the selected dates</div>
+      <div class="hrs" id="hours"></div>
+    </div>
+    <div class="card">
+      <h2>Breakdown</h2>
+      <div class="btns">
+        <button id="csvSum" class="primary">Download this table (CSV)</button>
+        <button id="csvRaw">Download every timestamp (CSV)</button>
+      </div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Period</th><th>Footfall</th><th>Share</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <details>
+        <summary>Delete data</summary>
+        <p class="hint">Removes every count inside the selected dates and times. Export first if you need it.</p>
+        <button id="delRange" class="danger">Delete counts in selected period</button>
+      </details>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+
+<script id="core">
+/* Pure logic: tracking, line crossing, filtering, grouping, CSV. */
+var Core = (function () {
+  var DAY = 86400000;
+  function sideDist(line, W, H, px, py) {
+    var ax = line.ax * W, ay = line.ay * H, dx = line.bx * W - ax, dy = line.by * H - ay;
+    var L = Math.hypot(dx, dy) || 1;
+    return (dx * (py - ay) - dy * (px - ax)) / L;
+  }
+  // Each tracked person is counted once, the first time they cross the line (either direction).
+  function step(state, dets, W, H, cfg) {
+    var diag = Math.hypot(W, H), band = cfg.band * diag, base = cfg.maxDist * diag;
+    function sideOf(x, y) { var s = sideDist(cfg.line, W, H, x, y); return s > band ? 1 : s < -band ? -1 : 0; }
+    var pairs = [];
+    state.tracks.forEach(function (t, i) {
+      dets.forEach(function (d, j) {
+        var dd = Math.hypot(t.x - d.x, t.y - d.y);
+        if (dd <= Math.max(base, 0.75 * Math.max(t.w, t.h))) pairs.push([dd, i, j]);
+      });
+    });
+    pairs.sort(function (a, b) { return a[0] - b[0]; });
+    var usedT = {}, usedD = {}, events = [];
+    pairs.forEach(function (p) {
+      var i = p[1], j = p[2];
+      if (usedT[i] || usedD[j]) return;
+      usedT[i] = usedD[j] = true;
+      var t = state.tracks[i], d = dets[j];
+      t.x = d.x; t.y = d.y; t.bx = d.bx; t.by = d.by; t.w = d.w; t.h = d.h; t.missed = 0;
+      var s = sideOf(d.x, d.y);
+      if (s !== 0) {
+        if (t.side !== 0 && s !== t.side && !t.counted) { t.counted = true; events.push({ id: t.id }); }
+        t.side = s;
+      }
+    });
+    var kept = [];
+    state.tracks.forEach(function (t, i) { if (!usedT[i]) t.missed++; if (t.missed <= cfg.maxMissed) kept.push(t); });
+    dets.forEach(function (d, j) {
+      if (usedD[j]) return;
+      kept.push({ id: state.nextId++, x: d.x, y: d.y, bx: d.bx, by: d.by, w: d.w, h: d.h, missed: 0, side: sideOf(d.x, d.y), counted: false });
+    });
+    state.tracks = kept;
+    return events;
+  }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function dayKey(ms) { var d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function hm(ms) { var d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function hms(ms) { var d = new Date(ms); return hm(ms) + ':' + pad(d.getSeconds()); }
+  function dm(ms) { var d = new Date(ms); return d.getDate() + ' ' + MON[d.getMonth()]; }
+  function midnight(day) { var p = day.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]).getTime(); }
+  function addDays(day, n) { var p = day.split('-').map(Number); return dayKey(new Date(p[0], p[1] - 1, p[2] + n).getTime()); }
+  // f = {from:'YYYY-MM-DD', to:'YYYY-MM-DD', h0: 0..23, h1: 1..24, step: minutes (15/30/60/1440)}
+  function inFilter(t, f) {
+    var k = dayKey(t); if (k < f.from || k > f.to) return false;
+    var h = (t - midnight(k)) / 3600000; return h >= f.h0 && h < f.h1;
+  }
+  function group(events, f, nowMs) {
+    var rows = [], idx = {}, day = f.from, guard = 0;
+    while (day <= f.to && guard++ < 400) {
+      var m = midnight(day), a = m + f.h0 * 3600000, b = m + f.h1 * 3600000;
+      if (b > m + DAY) b = m + DAY;
+      if (nowMs == null || a <= nowMs) {
+        if (f.step >= 1440) { var r = { start: a, end: b, day: day, n: 0 }; idx[day] = r; rows.push(r); }
+        else for (var s = a; s < b; s += f.step * 60000) {
+          if (nowMs != null && s > nowMs) break;
+          var r2 = { start: s, end: Math.min(s + f.step * 60000, b), day: day, n: 0 }; idx[s] = r2; rows.push(r2);
+        }
+      }
+      day = addDays(day, 1);
+    }
+    var total = 0, hours = new Array(24).fill(0), days = {};
+    events.forEach(function (e) {
+      if (!inFilter(e.t, f)) return;
+      total++; var k = dayKey(e.t), m = midnight(k);
+      hours[Math.floor((e.t - m) / 3600000)]++; days[k] = (days[k] || 0) + 1;
+      var key = f.step >= 1440 ? k : m + Math.floor((e.t - m) / (f.step * 60000)) * f.step * 60000;
+      if (idx[key]) idx[key].n++;
+    });
+    var covered = 0;
+    rows.forEach(function (r) { covered += (Math.min(r.end, nowMs == null ? r.end : Math.max(r.start, nowMs)) - r.start); });
+    var peak = rows.reduce(function (p, r) { return !p || r.n > p.n ? r : p; }, null);
+    return { rows: rows, total: total, hours: hours, days: Object.keys(days).length, hoursCovered: covered / 3600000, peak: peak && peak.n ? peak : null };
+  }
+  function csvCell(v) { v = String(v == null ? '' : v); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+  function groupCsv(g, loc) {
+    var out = ['date,location,period_start,period_end,footfall'];
+    g.rows.forEach(function (r) { out.push([r.day, csvCell(loc), hm(r.start), r.end - r.start >= DAY ? '24:00' : hm(r.end), r.n].join(',')); });
+    out.push(['TOTAL', csvCell(loc), '', '', g.total].join(','));
+    return out.join('\r\n') + '\r\n';
+  }
+  function rawCsv(events, f, loc) {
+    var out = ['timestamp,date,time,location,source'];
+    events.filter(function (e) { return inFilter(e.t, f); }).sort(function (a, b) { return a.t - b.t; })
+      .forEach(function (e) { out.push([dayKey(e.t) + ' ' + hms(e.t), dayKey(e.t), hms(e.t), csvCell(loc), e.s || 'camera'].join(',')); });
+    return out.join('\r\n') + '\r\n';
+  }
+  return { sideDist: sideDist, step: step, dayKey: dayKey, hm: hm, dm: dm, addDays: addDays, midnight: midnight,
+    inFilter: inFilter, group: group, groupCsv: groupCsv, rawCsv: rawCsv };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
+</script>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const video = $('video'), cv = $('overlay'), ctx = cv.getContext('2d'), view = $('view');
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+};
+const MID = { ax: 0.5, ay: 0.04, bx: 0.5, by: 0.96 };
+const S = Object.assign({ line: MID, conf: 0.5, point: 'centre', fps: 10, model: 'lite_mobilenet_v2', cam: '', location: 'Entrance' },
+  store.get('ff2.settings', {}));
+let events = store.get('ff.events', []).map(e => ({ t: e.t, s: e.s || 'camera' }));
+let stream = null, model = null, modelName = '', running = false, timer = 0, lineMode = 0, tmpPt = null, wake = null;
+let trk = { tracks: [], nextId: 1 }, frames = [], dashDirty = true;
+const today = () => Core.dayKey(Date.now());
+const saveS = () => store.set('ff2.settings', S);
+const saveE = () => { if (!store.set('ff.events', events)) toast('Storage full: export your CSV and delete old data'); };
+function status(t, live) { const s = $('status'); s.textContent = t; s.classList.toggle('live', !!live); }
+let tt; function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('on'), 2400); }
+
+function addEvent(s) {
+  events.push({ t: Date.now(), s }); saveE(); dashDirty = true; renderCounter();
+  try { navigator.vibrate && navigator.vibrate(30); } catch (e) {}
+}
+function renderCounter() {
+  const d = today(), now = Date.now(); let n = 0, h = 0;
+  for (const e of events) { if (Core.dayKey(e.t) === d) n++; if (e.t > now - 3600000) h++; }
+  $('tToday').textContent = n.toLocaleString();
+  $('lastHour').textContent = h + ' in the last hour';
+}
+
+/* ---------- tabs ---------- */
+function show(which) {
+  const dash = which === 'dashboard';
+  $('counterView').hidden = dash; $('dashView').hidden = !dash;
+  $('tabCounter').toggleAttribute('aria-current', !dash); $('tabDash').toggleAttribute('aria-current', dash);
+  if (dash) { $('tabDash').setAttribute('aria-current', 'page'); renderDash(); } else $('tabCounter').setAttribute('aria-current', 'page');
+  if (location.hash !== '#' + which) history.replaceState(null, '', '#' + which);
+}
+$('tabCounter').onclick = () => show('counter');
+$('tabDash').onclick = () => show('dashboard');
+window.addEventListener('hashchange', () => show(location.hash === '#dashboard' ? 'dashboard' : 'counter'));
+
+/* ---------- camera + detection ---------- */
+async function listCams() {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    $('camSel').innerHTML = '<option value="">Rear camera</option>' + devs.map((d, k) =>
+      `<option value="${d.deviceId.replace(/[^\w\-=+/]/g, '')}">${(d.label || 'Camera ' + (k + 1)).replace(/[<>&"']/g, '')}</option>`).join('');
+    $('camSel').value = devs.some(d => d.deviceId === S.cam) ? S.cam : '';
+  } catch (e) {}
+}
+async function start() {
+  if (running) return stop();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { status('Camera not available. Open this page over https:// in Chrome.'); return; }
+  if (typeof cocoSsd === 'undefined') { status('Detector did not load. Connect to the internet and reload.'); return; }
+  status('Opening camera…');
+  const size = { width: { ideal: 640 }, height: { ideal: 480 } };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: Object.assign(S.cam ? { deviceId: { exact: S.cam } } : { facingMode: { ideal: 'environment' } }, size) });
+  } catch (e) { status('Camera permission refused or no camera found.'); return; }
+  video.srcObject = stream;
+  try { await video.play(); } catch (e) {}
+  await new Promise(r => video.videoWidth ? r() : video.addEventListener('loadedmetadata', r, { once: true }));
+  cv.width = video.videoWidth; cv.height = video.videoHeight;
+  view.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
+  $('placeholder').hidden = true;
+  listCams();
+  if (!model || modelName !== S.model) {
+    status('Loading person detector… (needs internet the first time)');
+    try { model = await cocoSsd.load({ base: S.model }); modelName = S.model; }
+    catch (e) { status('Could not load the detector. Check the internet connection and reload.'); stopStream(); return; }
+  }
+  running = true; trk = { tracks: [], nextId: 1 };
+  $('startBtn').textContent = 'Stop camera'; status('Counting', true);
+  keepAwake(); loop();
+}
+function stopStream() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
+function stop() {
+  running = false; clearTimeout(timer); stopStream();
+  $('startBtn').textContent = 'Start camera'; status('Camera off');
+  try { wake && wake.release(); } catch (e) {} wake = null;
+  $('inView').textContent = '0 people in view'; $('fps').textContent = ''; draw();
+}
+async function keepAwake() { try { if ('wakeLock' in navigator && running) wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
+
+async function loop() {
+  if (!running) return;
+  const t0 = performance.now();
+  if (video.readyState >= 2) {
+    let preds = [];
+    try { preds = await model.detect(video, 20, S.conf); } catch (e) {}
+    if (!running) return;
+    const dets = preds.filter(p => p.class === 'person' && p.score >= S.conf).map(p => {
+      const [x, y, w, h] = p.bbox;
+      return { x: x + w / 2, y: S.point === 'feet' ? y + h : y + h / 2, bx: x, by: y, w, h };
+    });
+    const ev = Core.step(trk, dets, video.videoWidth, video.videoHeight, { line: S.line, band: 0.02, maxDist: 0.12, maxMissed: Math.round(S.fps * 0.8) });
+    ev.forEach(() => addEvent('camera'));
+    draw();
+    $('inView').textContent = dets.length + (dets.length === 1 ? ' person' : ' people') + ' in view';
+    frames.push(performance.now()); frames = frames.filter(f => f > performance.now() - 2000);
+    $('fps').textContent = (frames.length / 2).toFixed(1) + ' checks/s';
+  }
+  timer = setTimeout(loop, Math.max(0, 1000 / S.fps - (performance.now() - t0)));
+}
+
+function draw() {
+  const W = cv.width || 640, H = cv.height || 480;
+  if (!cv.width) { cv.width = W; cv.height = H; }
+  ctx.clearRect(0, 0, W, H);
+  const k = W / 640;
+  if (running) trk.tracks.filter(t => t.missed === 0).forEach(t => {
+    const col = t.counted ? '#2ec4b6' : '#ffffff';
+    ctx.strokeStyle = col; ctx.lineWidth = 3 * k; ctx.strokeRect(t.bx, t.by, t.w, t.h);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(t.x, t.y, 6 * k, 0, 7); ctx.fill();
+    ctx.font = `700 ${16 * k}px Archivo,sans-serif`; ctx.fillText(t.counted ? '✓ counted' : '#' + t.id, t.bx + 4 * k, t.by + 18 * k);
+  });
+  const L = S.line;
+  ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 5 * k;
+  ctx.beginPath(); ctx.moveTo(L.ax * W, L.ay * H); ctx.lineTo(L.bx * W, L.by * H); ctx.stroke();
+  if (tmpPt) { ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.arc(tmpPt.x * W, tmpPt.y * H, 9 * k, 0, 7); ctx.fill(); }
+}
+
+/* ---------- count line ---------- */
+$('lineBtn').onclick = () => {
+  lineMode = 1; tmpPt = null; view.classList.add('drawing'); $('placeholder').hidden = true;
+  $('hint').textContent = 'Tap the top end of the count line (across the path people walk).'; draw();
+};
+cv.addEventListener('pointerdown', e => {
+  if (!lineMode) return;
+  const r = cv.getBoundingClientRect();
+  const p = { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  if (lineMode === 1) { tmpPt = p; lineMode = 2; $('hint').textContent = 'Now tap the other end.'; draw(); return; }
+  if (Math.hypot(p.x - tmpPt.x, p.y - tmpPt.y) < 0.08) { $('hint').textContent = 'Too short. Tap the other end further away.'; return; }
+  setLine({ ax: tmpPt.x, ay: tmpPt.y, bx: p.x, by: p.y });
+});
+function setLine(l) {
+  S.line = l; saveS(); lineMode = 0; tmpPt = null; view.classList.remove('drawing');
+  trk.tracks.forEach(t => t.side = 0);
+  $('hint').textContent = 'Line saved. Anyone who walks across it, from left or right, is counted once.';
+  if (!stream) $('placeholder').hidden = false;
+  draw();
+}
+$('resetLine').onclick = () => setLine(MID);
+
+/* ---------- counter controls ---------- */
+$('startBtn').onclick = start;
+$('addOne').onclick = () => { addEvent('manual'); toast('Added 1 person'); };
+$('undo').onclick = () => { if (!events.length) return toast('Nothing to undo'); const e = events.pop(); saveE(); dashDirty = true; renderCounter(); toast('Removed the count at ' + Core.hm(e.t)); };
+$('loc').value = S.location; $('loc').onchange = () => { S.location = $('loc').value.trim(); saveS(); };
+const showConf = () => $('confVal').textContent = Math.round(S.conf * 100) + '%';
+$('conf').value = S.conf; $('point').value = S.point; $('fpsSel').value = S.fps; $('modelSel').value = S.model; showConf();
+$('conf').oninput = () => { S.conf = +$('conf').value; showConf(); saveS(); };
+$('point').onchange = () => { S.point = $('point').value; saveS(); trk.tracks = []; };
+$('fpsSel').onchange = () => { S.fps = +$('fpsSel').value; saveS(); };
+$('modelSel').onchange = () => { S.model = $('modelSel').value; saveS(); toast('Detector changes next time you start the camera'); };
+$('camSel').onchange = async () => { S.cam = $('camSel').value; saveS(); if (running) { stop(); await start(); } };
+
+/* ---------- dashboard ---------- */
+const hourOpt = (h, end) => `<option value="${h}">${String(h).padStart(2, '0')}:00${end && h === 24 ? ' (midnight)' : ''}</option>`;
+$('fH0').innerHTML = Array.from({ length: 24 }, (_, h) => hourOpt(h)).join('');
+$('fH1').innerHTML = Array.from({ length: 24 }, (_, h) => hourOpt(h + 1, true)).join('');
+$('fH0').value = 0; $('fH1').value = 24; $('fFrom').value = $('fTo').value = today();
+function filt() {
+  let from = $('fFrom').value || today(), to = $('fTo').value || from;
+  if (to < from) [from, to] = [to, from];
+  let h0 = +$('fH0').value, h1 = +$('fH1').value; if (h1 <= h0) h1 = Math.min(24, h0 + 1);
+  return { from, to, h0, h1, step: +$('fStep').value };
+}
+function preset(p) {
+  const t = today(); let from = t, to = t;
+  if (p === 'yesterday') from = to = Core.addDays(t, -1);
+  else if (p === '7') from = Core.addDays(t, -6);
+  else if (p === '30') from = Core.addDays(t, -29);
+  else if (p === 'month') from = t.slice(0, 8) + '01';
+  else if (p === 'all') from = events.length ? Core.dayKey(Math.min(...events.map(e => e.t))) : t;
+  $('fFrom').value = from; $('fTo').value = to;
+  const days = (Core.midnight(to) - Core.midnight(from)) / 864e5 + 1;
+  $('fStep').value = days > 14 ? '1440' : days > 2 ? (+$('fStep').value >= 60 ? $('fStep').value : '60') : $('fStep').value;
+  renderDash();
+}
+document.querySelectorAll('.presets button').forEach(b => b.onclick = () => preset(b.dataset.p));
+['fFrom', 'fTo', 'fH0', 'fH1', 'fStep'].forEach(id => $(id).onchange = renderDash);
+
+let G = null;
+const label = (r, f) => f.step >= 1440 ? Core.dm(r.start) : (f.from !== f.to ? Core.dm(r.start) + ' ' : '') + Core.hm(r.start);
+const span = (r, f) => f.step >= 1440 ? Core.dm(r.start) + ', ' + Core.hm(r.start) + '–' + (r.end - r.start >= 864e5 ? '24:00' : Core.hm(r.end))
+  : (f.from !== f.to ? Core.dm(r.start) + ', ' : '') + Core.hm(r.start) + '–' + Core.hm(r.end);
+function renderDash() {
+  dashDirty = false;
+  const f = filt(); G = Core.group(events, f, Date.now()); G.f = f;
+  const hrs = f.h1 - f.h0;
+  $('kTotal').textContent = G.total.toLocaleString();
+  $('kRange').textContent = (f.from === f.to ? Core.dm(Core.midnight(f.from)) : Core.dm(Core.midnight(f.from)) + ' – ' + Core.dm(Core.midnight(f.to)))
+    + (hrs < 24 ? `, ${String(f.h0).padStart(2, '0')}:00–${String(f.h1).padStart(2, '0')}:00` : ', all day');
+  $('kPeak').textContent = G.peak ? G.peak.n.toLocaleString() : '–';
+  $('kPeakWhen').textContent = G.peak ? span(G.peak, f) : 'No counts yet';
+  const avg = G.hoursCovered > 0 ? G.total / G.hoursCovered : 0;
+  $('kAvg').textContent = avg >= 10 ? Math.round(avg).toLocaleString() : avg.toFixed(1);
+  $('kHours').textContent = 'over ' + (Math.round(G.hoursCovered * 10) / 10) + ' hours';
+  $('kDays').textContent = G.days;
+  $('kDayAvg').textContent = G.days ? Math.round(G.total / G.days).toLocaleString() + ' per day on average' : '';
+  const hmax = Math.max(1, ...G.hours);
+  $('hours').innerHTML = G.hours.map((n, h) => h < f.h0 || h >= f.h1 ? '' :
+    `<div class="hr"><span>${String(h).padStart(2, '0')}:00</span><i style="width:${(n / hmax * 100).toFixed(1)}%;${n ? '' : 'background:var(--line);width:2px'}"></i><span class="n">${n.toLocaleString()}</span></div>`).join('');
+  const rows = G.rows.slice().reverse();
+  $('rows').innerHTML = rows.length ? rows.map(r => `<tr><td>${span(r, f)}</td><td><b>${r.n.toLocaleString()}</b></td><td>${G.total ? Math.round(r.n / G.total * 100) : 0}%</td></tr>`).join('')
+    : '<tr><td colspan="3" class="empty">No periods in this selection.</td></tr>';
+  $('readout').textContent = G.total ? 'Tap or hover over a bar to see its count.' : 'No footfall recorded in this period yet.';
+  drawChart();
+}
+const svg = $('chart');
+function drawChart() {
+  if (!G || $('dashView').hidden) return;
+  const W = svg.clientWidth, H = svg.clientHeight; if (!W) return;
+  const rows = G.rows, n = rows.length, f = G.f, max = Math.max(1, ...rows.map(r => r.n));
+  const nice = (() => { const p = Math.pow(10, Math.floor(Math.log10(max))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(v => v >= max) || max; })();
+  const pl = 44, pr = 8, pt = 10, pb = 28, cw = W - pl - pr, ch = H - pt - pb, bw = n ? cw / n : cw;
+  let s = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = nice * i / 4, y = pt + ch - v / nice * ch;
+    s += `<line x1="${pl}" x2="${W - pr}" y1="${y}" y2="${y}" stroke="#2a313a"/><text x="${pl - 8}" y="${y + 4}" fill="#9aa5b1" font-size="12" text-anchor="end">${Math.round(v)}</text>`;
+  }
+  const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(cw / (W < 520 ? 70 : 84)))));
+  rows.forEach((r, i) => {
+    const h = r.n / nice * ch, x = pl + i * bw;
+    s += `<rect data-i="${i}" x="${x + Math.min(2, bw * .15)}" y="${pt + ch - h}" width="${Math.max(1, bw - Math.min(4, bw * .3))}" height="${Math.max(h, r.n ? 2 : 0)}" rx="${Math.min(3, bw / 4)}" fill="${G.peak && r === G.peak ? '#ffd23f' : '#2ec4b6'}"/>`;
+    if (i % every === 0) s += `<text x="${x + bw / 2}" y="${H - 8}" fill="#9aa5b1" font-size="12" text-anchor="middle">${label(r, f)}</text>`;
+  });
+  s += `<rect id="hov" x="0" y="${pt}" width="${bw}" height="${ch}" fill="#ffffff" opacity="0" pointer-events="none"/>`;
+  svg.innerHTML = n ? s : '';
+}
+function pick(e) {
+  if (!G || !G.rows.length) return;
+  const r = svg.getBoundingClientRect(), pl = 44, pr = 8, bw = (r.width - pl - pr) / G.rows.length;
+  const i = Math.floor((e.clientX - r.left - pl) / bw); if (i < 0 || i >= G.rows.length) return;
+  const row = G.rows[i]; $('readout').textContent = span(row, G.f) + ': ' + row.n.toLocaleString() + (row.n === 1 ? ' person' : ' people');
+  const hv = $('hov'); if (hv) { hv.setAttribute('x', pl + i * bw); hv.setAttribute('width', bw); hv.setAttribute('opacity', .08); }
+}
+svg.addEventListener('pointermove', pick); svg.addEventListener('pointerdown', pick);
+const ro = new ResizeObserver(drawChart); ro.observe(svg);
+
+/* ---------- export + delete ---------- */
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000); toast('Saved ' + name + ' to Downloads');
+}
+const fname = (f, tag) => `footfall_${f.from}${f.to !== f.from ? '_to_' + f.to : ''}${f.h1 - f.h0 < 24 ? `_${f.h0}h-${f.h1}h` : ''}_${tag}.csv`;
+$('csvSum').onclick = () => { renderDash(); const st = G.f.step >= 1440 ? 'daily' : G.f.step + 'min'; download(fname(G.f, st), Core.groupCsv(G, S.location)); };
+$('csvRaw').onclick = () => { const f = filt(); download(fname(f, 'timestamps'), Core.rawCsv(events, f, S.location)); };
+let armed = 0;
+$('delRange').onclick = () => {
+  const f = filt(), n = events.filter(e => Core.inFilter(e.t, f)).length;
+  if (!n) return toast('No counts in this period');
+  if (Date.now() - armed > 4000) { armed = Date.now(); $('delRange').textContent = `Tap again to delete ${n} counts`; setTimeout(() => $('delRange').textContent = 'Delete counts in selected period', 4000); return; }
+  armed = 0; events = events.filter(e => !Core.inFilter(e.t, f)); saveE(); renderDash(); renderCounter();
+  $('delRange').textContent = 'Delete counts in selected period'; toast(`Deleted ${n} counts`);
+};
+
+setInterval(() => { renderCounter(); if (!$('dashView').hidden) renderDash(); }, 30000);
+renderCounter(); draw();
+show(location.hash === '#dashboard' ? 'dashboard' : 'counter');
+window.__ff = { Core, events: () => events, setEvents: ev => { events = ev; saveE(); renderCounter(); renderDash(); } };
+}
+</script>
+</body>
+</html>
