@@ -113,10 +113,11 @@ th{position:sticky;top:0;background:var(--deep);color:var(--mute);font-weight:60
     </div>
     <div class="controls">
       <button id="startBtn" class="primary">Start camera</button>
+      <select id="modeSel" aria-label="Count mode"><option value="appear">Count everyone in view</option><option value="line">Count only people crossing a line</option></select>
       <button id="lineBtn">Draw count line</button>
       <select id="camSel" aria-label="Camera"><option value="">Rear camera</option></select>
     </div>
-    <p class="hint" id="hint">Anyone who walks across the yellow line, from left or right, is counted once.</p>
+    <p class="hint" id="hint"></p>
   </section>
 
   <aside class="panel">
@@ -205,10 +206,16 @@ var Core = (function () {
     var L = Math.hypot(dx, dy) || 1;
     return (dx * (py - ay) - dy * (px - ax)) / L;
   }
-  // Each tracked person is counted once, the first time they cross the line (either direction).
+  // mode "appear": each person is counted once after being seen in cfg.minFrames detections.
+  // mode "line":   each person is counted once, the first time they cross the line (either direction).
+  // Tracks lost briefly (occlusion, missed detections) are kept in state.lost and revived, so they are not re-counted.
   function step(state, dets, W, H, cfg) {
     var diag = Math.hypot(W, H), band = cfg.band * diag, base = cfg.maxDist * diag;
-    function sideOf(x, y) { var s = sideDist(cfg.line, W, H, x, y); return s > band ? 1 : s < -band ? -1 : 0; }
+    var appear = cfg.mode !== 'line', minF = cfg.minFrames || 3;
+    state.lost = state.lost || [];
+    function sideOf(x, y) { if (appear) return 0; var s = sideDist(cfg.line, W, H, x, y); return s > band ? 1 : s < -band ? -1 : 0; }
+    function hit(t) { t.hits = (t.hits || 0) + 1; if (appear && !t.counted && t.hits >= minF) { t.counted = true; events.push({ id: t.id }); } }
+    var events = [];
     var pairs = [];
     state.tracks.forEach(function (t, i) {
       dets.forEach(function (d, j) {
@@ -217,13 +224,14 @@ var Core = (function () {
       });
     });
     pairs.sort(function (a, b) { return a[0] - b[0]; });
-    var usedT = {}, usedD = {}, events = [];
+    var usedT = {}, usedD = {};
+    function place(t, d) { t.x = d.x; t.y = d.y; t.bx = d.bx; t.by = d.by; t.w = d.w; t.h = d.h; t.missed = 0; }
     pairs.forEach(function (p) {
       var i = p[1], j = p[2];
       if (usedT[i] || usedD[j]) return;
       usedT[i] = usedD[j] = true;
       var t = state.tracks[i], d = dets[j];
-      t.x = d.x; t.y = d.y; t.bx = d.bx; t.by = d.by; t.w = d.w; t.h = d.h; t.missed = 0;
+      place(t, d); hit(t);
       var s = sideOf(d.x, d.y);
       if (s !== 0) {
         if (t.side !== 0 && s !== t.side && !t.counted) { t.counted = true; events.push({ id: t.id }); }
@@ -231,11 +239,24 @@ var Core = (function () {
       }
     });
     var kept = [];
-    state.tracks.forEach(function (t, i) { if (!usedT[i]) t.missed++; if (t.missed <= cfg.maxMissed) kept.push(t); });
+    state.tracks.forEach(function (t, i) {
+      if (!usedT[i]) t.missed++;
+      if (t.missed <= cfg.maxMissed) kept.push(t);
+      else if (t.counted) { t.ttl = cfg.lostKeep || 0; state.lost.push(t); }
+    });
     dets.forEach(function (d, j) {
       if (usedD[j]) return;
-      kept.push({ id: state.nextId++, x: d.x, y: d.y, bx: d.bx, by: d.by, w: d.w, h: d.h, missed: 0, side: sideOf(d.x, d.y), counted: false });
+      // revive a recently lost, already-counted person near this spot instead of counting them again
+      var best = -1, bd = Infinity;
+      state.lost.forEach(function (t, k) {
+        var dd = Math.hypot(t.x - d.x, t.y - d.y);
+        if (dd < bd && dd <= Math.max(base * 1.5, Math.max(t.w, t.h))) { bd = dd; best = k; }
+      });
+      if (best >= 0) { var t = state.lost.splice(best, 1)[0]; place(t, d); kept.push(t); return; }
+      var nt = { id: state.nextId++, missed: 0, hits: 0, side: sideOf(d.x, d.y), counted: false };
+      place(nt, d); hit(nt); kept.push(nt);
     });
+    state.lost = state.lost.filter(function (t) { return --t.ttl > 0; });
     state.tracks = kept;
     return events;
   }
@@ -307,7 +328,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
 };
 const MID = { ax: 0.5, ay: 0.04, bx: 0.5, by: 0.96 };
-const S = Object.assign({ line: MID, conf: 0.5, point: 'centre', fps: 10, model: 'lite_mobilenet_v2', cam: '', location: 'Entrance' },
+const S = Object.assign({ mode: 'appear', line: MID, conf: 0.5, point: 'centre', fps: 10, model: 'lite_mobilenet_v2', cam: '', location: 'Entrance' },
   store.get('ff2.settings', {}));
 let events = store.get('ff.events', []).map(e => ({ t: e.t, s: e.s || 'camera' }));
 let stream = null, model = null, modelName = '', running = false, timer = 0, lineMode = 0, tmpPt = null, wake = null;
@@ -397,7 +418,7 @@ async function loop() {
       const [x, y, w, h] = p.bbox;
       return { x: x + w / 2, y: S.point === 'feet' ? y + h : y + h / 2, bx: x, by: y, w, h };
     });
-    const ev = Core.step(trk, dets, video.videoWidth, video.videoHeight, { line: S.line, band: 0.02, maxDist: 0.12, maxMissed: Math.round(S.fps * 0.8) });
+    const ev = Core.step(trk, dets, video.videoWidth, video.videoHeight, { mode: S.mode, line: S.line, band: 0.02, maxDist: 0.12, maxMissed: Math.round(S.fps * 1), minFrames: 3, lostKeep: Math.round(S.fps * 4) });
     ev.forEach(() => addEvent('camera'));
     draw();
     $('inView').textContent = dets.length + (dets.length === 1 ? ' person' : ' people') + ' in view';
@@ -418,6 +439,7 @@ function draw() {
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(t.x, t.y, 6 * k, 0, 7); ctx.fill();
     ctx.font = `700 ${16 * k}px Archivo,sans-serif`; ctx.fillText(t.counted ? '✓ counted' : '#' + t.id, t.bx + 4 * k, t.by + 18 * k);
   });
+  if (S.mode !== 'line' && !lineMode) return;
   const L = S.line;
   ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 5 * k;
   ctx.beginPath(); ctx.moveTo(L.ax * W, L.ay * H); ctx.lineTo(L.bx * W, L.by * H); ctx.stroke();
@@ -440,11 +462,19 @@ cv.addEventListener('pointerdown', e => {
 function setLine(l) {
   S.line = l; saveS(); lineMode = 0; tmpPt = null; view.classList.remove('drawing');
   trk.tracks.forEach(t => t.side = 0);
-  $('hint').textContent = 'Line saved. Anyone who walks across it, from left or right, is counted once.';
+  showMode();
   if (!stream) $('placeholder').hidden = false;
   draw();
 }
 $('resetLine').onclick = () => setLine(MID);
+function showMode() {
+  const line = S.mode === 'line';
+  $('modeSel').value = S.mode; $('lineBtn').hidden = !line; $('resetLine').hidden = !line;
+  $('hint').textContent = line ? 'Anyone who walks across the yellow line, from left or right, is counted once.'
+    : 'Every person who appears in the camera view is counted once. They are not counted again while they stay in view.';
+}
+$('modeSel').onchange = () => { S.mode = $('modeSel').value; saveS(); trk = { tracks: [], nextId: trk.nextId }; showMode(); draw(); };
+showMode();
 
 /* ---------- counter controls ---------- */
 $('startBtn').onclick = start;

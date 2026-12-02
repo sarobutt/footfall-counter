@@ -3,9 +3,11 @@ FOOTFALL COUNTER - camera footfall counter and dashboard for Android tablets
 
 What it does
 - Uses the tablet's camera and an on-device person detector (TensorFlow.js COCO-SSD).
-- A yellow line runs down the middle of the picture. Anyone who walks across it,
-  from the left or from the right, is counted as 1 footfall. Each person is counted
-  only once, even if they turn back. People standing still on the line are not counted.
+- Count mode "Count everyone in view" (default): every person who appears in the camera
+  view is counted once. They are not counted again while they stay in view, or if they are
+  hidden for a few seconds and reappear in the same spot.
+- Count mode "Count only people crossing a line": a yellow line runs down the picture and
+  only people who walk across it (from left or right) are counted, once each.
 - Every count is saved on the tablet with its date and time.
 - Video is processed on the tablet and is never recorded or uploaded.
 
@@ -43,8 +45,8 @@ CSV files (saved to the tablet's Downloads folder)
      Mount it so people are fully in view and the camera is a little above head height if you can.
    - Keep it plugged in. The app keeps the screen awake while counting.
    - Press "Start camera" and allow camera access.
-   - The line is in the middle by default. To move it, press "Draw count line" and tap its two ends.
-     It should run top to bottom across the path people take.
+   - Leave "Count everyone in view" selected. To count only people passing a point, choose
+     "Count only people crossing a line", then "Draw count line" and tap its two ends.
    - Type a location name. It goes into every CSV row.
 
 Tips
