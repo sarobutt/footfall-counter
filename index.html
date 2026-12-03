@@ -90,6 +90,10 @@ th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;whit
 th:first-child,td:first-child{text-align:left}
 th{position:sticky;top:0;background:var(--deep);color:var(--mute);font-weight:600;font-size:13px}
 .empty{color:var(--mute);padding:16px;text-align:center}
+.accrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.accrow span{background:var(--deep);border-radius:10px;padding:8px 12px;color:var(--mute);font-size:14px}
+.accrow b{display:block;color:var(--ink);font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}
+.warn{color:#ffb44d;font-weight:600}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#111;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
 .toast.on{opacity:1}
 </style>
@@ -126,14 +130,23 @@ th{position:sticky;top:0;background:var(--deep);color:var(--mute);font-weight:60
     <div class="btns">
       <button id="addOne">+1 person</button><button id="undo">Undo last</button>
     </div>
+    <details id="acc">
+      <summary>Check accuracy</summary>
+      <p class="hint">Start a test with the camera running. Tap the yellow button every time a new person comes into view. After 5–10 minutes compare your count with the app's. Test taps are not saved as footfall.</p>
+      <button id="accStart">Start test</button>
+      <div id="accBox" hidden>
+        <button id="accTap" class="primary" style="width:100%;min-height:72px;font-size:20px;margin-top:10px">I saw a person (+1)</button>
+        <div class="accrow"><span>You<b id="accYou">0</b></span><span>App<b id="accApp">0</b></span><span>App found<b id="accPct">–</b></span></div>
+      </div>
+    </details>
     <label class="f">Location name (goes in the CSV)<input type="text" id="loc" maxlength="60"></label>
     <details>
       <summary>Detection settings</summary>
       <div class="set">
-        <label>Detection confidence: <span id="confVal"></span><input type="range" id="conf" min="0.3" max="0.8" step="0.05"></label>
+        <label>Detection confidence: <span id="confVal"></span><input type="range" id="conf" min="0.2" max="0.8" step="0.05"></label>
         <label>Point that must cross the line<select id="point"><option value="centre">Centre of the person</option><option value="feet">Feet (best when people are close to the camera)</option></select></label>
-        <label>Detections per second<select id="fpsSel"><option value="5">5 (saves battery)</option><option value="10">10</option><option value="15">15 (fast walkers)</option></select></label>
-        <label>Detector<select id="modelSel"><option value="lite_mobilenet_v2">Fast (most tablets)</option><option value="mobilenet_v2">Accurate (newer tablets)</option></select></label>
+        <label>Checks per second<select id="fpsSel"><option value="0">As many as the tablet can (best)</option><option value="10">Up to 10</option><option value="5">Up to 5 (saves battery)</option></select></label>
+        <label>Detector<select id="modelSel"><option value="mp0">Standard (recommended)</option><option value="mp2">High accuracy (newer tablets only)</option><option value="coco">Basic (very old tablets)</option></select></label>
         <button id="resetLine">Reset line to the middle</button>
       </div>
     </details>
@@ -206,26 +219,50 @@ var Core = (function () {
     var L = Math.hypot(dx, dy) || 1;
     return (dx * (py - ay) - dy * (px - ax)) / L;
   }
-  // mode "appear": each person is counted once after being seen in cfg.minFrames detections.
+  // Tracking is time-based, so a slow tablet and a fast tablet behave the same way.
+  // cfg.now = time of this frame (ms), cfg.dt = ms since the previous frame.
+  // mode "appear": each person is counted once after being seen in cfg.minHits detections.
   // mode "line":   each person is counted once, the first time they cross the line (either direction).
-  // Tracks lost briefly (occlusion, missed detections) are kept in state.lost and revived, so they are not re-counted.
+  // A counted person who is lost briefly (hidden, missed detections) is kept in state.lost for
+  // cfg.lostKeepMs and revived if they reappear nearby, so they are not counted twice.
   function step(state, dets, W, H, cfg) {
-    var diag = Math.hypot(W, H), band = cfg.band * diag, base = cfg.maxDist * diag;
-    var appear = cfg.mode !== 'line', minF = cfg.minFrames || 3;
+    var diag = Math.hypot(W, H), band = cfg.band * diag, now = cfg.now, dt = Math.max(1, cfg.dt || 100);
+    var appear = cfg.mode !== 'line', minH = cfg.minHits || 2, events = [];
+    // how far a person may move between two checks: grows with the time between checks
+    var reach = Math.min(0.45 * diag, Math.max(cfg.maxDist * diag, cfg.speed * diag * dt / 1000));
+    var grow = Math.min(4, Math.max(1, dt / 150));
     state.lost = state.lost || [];
     function sideOf(x, y) { if (appear) return 0; var s = sideDist(cfg.line, W, H, x, y); return s > band ? 1 : s < -band ? -1 : 0; }
-    function hit(t) { t.hits = (t.hits || 0) + 1; if (appear && !t.counted && t.hits >= minF) { t.counted = true; events.push({ id: t.id }); } }
-    var events = [];
+    function hit(t) { t.hits = (t.hits || 0) + 1; if (appear && !t.counted && t.hits >= minH) { t.counted = true; events.push({ id: t.id }); } }
+    function place(t, d) {
+      // keep a smoothed walking velocity (pixels per ms) to predict where the person will be next
+      if (t.seen != null && now > t.seen) {
+        var g = now - t.seen, vx = (d.x - t.x) / g, vy = (d.y - t.y) / g;
+        t.vx = t.vx == null ? vx : 0.5 * t.vx + 0.5 * vx; t.vy = t.vy == null ? vy : 0.5 * t.vy + 0.5 * vy;
+      }
+      t.x = d.x; t.y = d.y; t.bx = d.bx; t.by = d.by; t.w = d.w; t.h = d.h; t.seen = now;
+    }
+    function pred(t) {
+      var g = Math.min(1500, now - t.seen);
+      return { x: t.x + (t.vx || 0) * g, y: t.y + (t.vy || 0) * g };
+    }
     var pairs = [];
     state.tracks.forEach(function (t, i) {
       dets.forEach(function (d, j) {
-        var dd = Math.hypot(t.x - d.x, t.y - d.y);
-        if (dd <= Math.max(base, 0.75 * Math.max(t.w, t.h))) pairs.push([dd, i, j]);
+        var q = pred(t), dd = Math.min(Math.hypot(q.x - d.x, q.y - d.y), Math.hypot(t.x - d.x, t.y - d.y) * 1.3);
+        // boxes of very different sizes are unlikely to be the same person
+        var ratio = Math.max(t.h, d.h) / Math.max(1, Math.min(t.h, d.h));
+        // a person predicted to be outside the picture has left: don't let a newcomer take over their track
+        if (q.x < -0.02 * W || q.x > 1.02 * W) return;
+        // someone walking steadily one way doesn't jump backwards between two checks
+        var sp = Math.hypot(t.vx || 0, t.vy || 0), mx = d.x - t.x, my = d.y - t.y;
+        if (sp * 1000 > 0.08 * diag && (mx * t.vx + my * t.vy) < 0 && Math.hypot(mx, my) > 0.35 * t.w) return;
+        // the same person keeps roughly the same size between checks; prefer the most similar box
+        if (ratio < 1.6 && dd <= Math.max(reach, 0.6 * Math.max(t.w, d.w) * grow)) pairs.push([dd * (1 + 2 * Math.log(ratio)), i, j]);
       });
     });
     pairs.sort(function (a, b) { return a[0] - b[0]; });
     var usedT = {}, usedD = {};
-    function place(t, d) { t.x = d.x; t.y = d.y; t.bx = d.bx; t.by = d.by; t.w = d.w; t.h = d.h; t.missed = 0; }
     pairs.forEach(function (p) {
       var i = p[1], j = p[2];
       if (usedT[i] || usedD[j]) return;
@@ -239,24 +276,34 @@ var Core = (function () {
       }
     });
     var kept = [];
+    // Someone last seen touching the side of the picture has most likely walked out. Let them go
+    // quickly and don't remember them, so a new person stepping in at that edge is counted.
+    // Only people who vanish mid-picture (hidden behind someone, missed detections) are remembered.
+    var m = 0.04 * W;
+    function atEdge(t) {
+      if (t.bx < m || t.bx + t.w > W - m) return true;
+      var q = pred(t); return q.x - t.w / 2 < m || q.x + t.w / 2 > W - m; // predicted to have walked out
+    }
     state.tracks.forEach(function (t, i) {
-      if (!usedT[i]) t.missed++;
-      if (t.missed <= cfg.maxMissed) kept.push(t);
-      else if (t.counted) { t.ttl = cfg.lostKeep || 0; state.lost.push(t); }
+      var edge = atEdge(t), keepFor = edge ? Math.max(350, 1.2 * dt) : cfg.maxMissedMs;
+      if (usedT[i] || now - t.seen <= keepFor) kept.push(t);
+      else if (t.counted && !edge) { t.until = now + cfg.lostKeepMs; state.lost.push(t); }
     });
+    state.lost = state.lost.filter(function (t) { return t.until > now; });
     dets.forEach(function (d, j) {
       if (usedD[j]) return;
-      // revive a recently lost, already-counted person near this spot instead of counting them again
-      var best = -1, bd = Infinity;
+      var inL = d.bx < m, inR = d.bx + d.w > W - m, best = -1, bd = Infinity;
       state.lost.forEach(function (t, k) {
-        var dd = Math.hypot(t.x - d.x, t.y - d.y);
-        if (dd < bd && dd <= Math.max(base * 1.5, Math.max(t.w, t.h))) { bd = dd; best = k; }
+        var q = pred(t), dd = Math.min(Math.hypot(q.x - d.x, q.y - d.y), Math.hypot(t.x - d.x, t.y - d.y));
+        if (dd < bd && dd <= Math.max(cfg.maxDist * diag * 1.5, Math.max(t.w, t.h))) { bd = dd; best = k; }
       });
-      if (best >= 0) { var t = state.lost.splice(best, 1)[0]; place(t, d); kept.push(t); return; }
-      var nt = { id: state.nextId++, missed: 0, hits: 0, side: sideOf(d.x, d.y), counted: false };
+      // someone appearing at the side of the picture has just walked in: always a new person
+      if (best >= 0 && !inL && !inR) { var t = state.lost.splice(best, 1)[0]; place(t, d); t.hits++; kept.push(t); return; }
+      var nt = { id: state.nextId++, hits: 0, side: sideOf(d.x, d.y), counted: false };
+      // and is walking inwards, which keeps them apart from the person just in front of them
+      if (inL || inR) { nt.vx = (inL ? 1 : -1) * 0.25 * W / 1000; nt.vy = 0; }
       place(nt, d); hit(nt); kept.push(nt);
     });
-    state.lost = state.lost.filter(function (t) { return --t.ttl > 0; });
     state.tracks = kept;
     return events;
   }
@@ -328,9 +375,11 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
 };
 const MID = { ax: 0.5, ay: 0.04, bx: 0.5, by: 0.96 };
-const S = Object.assign({ mode: 'appear', line: MID, conf: 0.5, point: 'centre', fps: 10, model: 'lite_mobilenet_v2', cam: '', location: 'Entrance' },
+const S = Object.assign({ mode: 'appear', line: MID, conf2: 0.4, point: 'centre', rate: 0, model: 'mp0', cam: '', location: 'Entrance' },
   store.get('ff2.settings', {}));
+if (!['mp0', 'mp2', 'coco'].includes(S.model)) S.model = 'mp0';
 let events = store.get('ff.events', []).map(e => ({ t: e.t, s: e.s || 'camera' }));
+let acc = { on: false, you: 0, app: 0 };
 let stream = null, model = null, modelName = '', running = false, timer = 0, lineMode = 0, tmpPt = null, wake = null;
 let trk = { tracks: [], nextId: 1 }, frames = [], dashDirty = true;
 const today = () => Core.dayKey(Date.now());
@@ -340,6 +389,7 @@ function status(t, live) { const s = $('status'); s.textContent = t; s.classList
 let tt; function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('on'), 2400); }
 
 function addEvent(s) {
+  if (s === 'camera' && acc.on) { acc.app++; showAcc(); }
   events.push({ t: Date.now(), s }); saveE(); dashDirty = true; renderCounter();
   try { navigator.vibrate && navigator.vibrate(30); } catch (e) {}
 }
@@ -371,12 +421,39 @@ async function listCams() {
     $('camSel').value = devs.some(d => d.deviceId === S.cam) ? S.cam : '';
   } catch (e) {}
 }
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+const MODEL_URL = {
+  mp0: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite',
+  mp2: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite'
+};
+async function loadDetector(kind) {
+  if (kind === 'coco') {
+    if (typeof cocoSsd === 'undefined') throw new Error('basic detector not loaded');
+    const m = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+    return { kind, detect: async v => (await m.detect(v, 30, 0.2)).filter(p => p.class === 'person').map(p => ({ bbox: p.bbox, score: p.score })) };
+  }
+  const vision = await import(MP + '/vision_bundle.mjs');
+  const files = await vision.FilesetResolver.forVisionTasks(MP + '/wasm');
+  let det = null, last = 0;
+  for (const delegate of ['GPU', 'CPU']) {
+    try {
+      det = await vision.ObjectDetector.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL_URL[kind], delegate },
+        runningMode: 'VIDEO', scoreThreshold: 0.2, maxResults: 30, categoryAllowlist: ['person'] });
+      break;
+    } catch (e) { if (delegate === 'CPU') throw e; }
+  }
+  return { kind, detect: async v => {
+    let ts = performance.now(); if (ts <= last) ts = last + 1; last = ts;
+    return det.detectForVideo(v, ts).detections.map(d => ({
+      bbox: [d.boundingBox.originX, d.boundingBox.originY, d.boundingBox.width, d.boundingBox.height],
+      score: d.categories && d.categories[0] ? d.categories[0].score : 0 }));
+  } };
+}
 async function start() {
   if (running) return stop();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { status('Camera not available. Open this page over https:// in Chrome.'); return; }
-  if (typeof cocoSsd === 'undefined') { status('Detector did not load. Connect to the internet and reload.'); return; }
   status('Opening camera…');
-  const size = { width: { ideal: 640 }, height: { ideal: 480 } };
+  const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false,
       video: Object.assign(S.cam ? { deviceId: { exact: S.cam } } : { facingMode: { ideal: 'environment' } }, size) });
@@ -390,8 +467,11 @@ async function start() {
   listCams();
   if (!model || modelName !== S.model) {
     status('Loading person detector… (needs internet the first time)');
-    try { model = await cocoSsd.load({ base: S.model }); modelName = S.model; }
-    catch (e) { status('Could not load the detector. Check the internet connection and reload.'); stopStream(); return; }
+    try { model = await loadDetector(S.model); modelName = S.model; }
+    catch (e) {
+      try { status('Loading the basic detector…'); model = await loadDetector('coco'); modelName = 'coco'; toast('Using the basic detector: the better one could not load'); }
+      catch (e2) { status('Could not load the detector. Check the internet connection and reload.'); stopStream(); return; }
+    }
   }
   running = true; trk = { tracks: [], nextId: 1 };
   $('startBtn').textContent = 'Stop camera'; status('Counting', true);
@@ -412,20 +492,24 @@ async function loop() {
   const t0 = performance.now();
   if (video.readyState >= 2) {
     let preds = [];
-    try { preds = await model.detect(video, 20, S.conf); } catch (e) {}
+    try { preds = await model.detect(video); } catch (e) {}
     if (!running) return;
-    const dets = preds.filter(p => p.class === 'person' && p.score >= S.conf).map(p => {
+    const dets = preds.filter(p => p.score >= S.conf2 && p.bbox[2] > 4 && p.bbox[3] > 8).map(p => {
       const [x, y, w, h] = p.bbox;
       return { x: x + w / 2, y: S.point === 'feet' ? y + h : y + h / 2, bx: x, by: y, w, h };
     });
-    const ev = Core.step(trk, dets, video.videoWidth, video.videoHeight, { mode: S.mode, line: S.line, band: 0.02, maxDist: 0.12, maxMissed: Math.round(S.fps * 1), minFrames: 3, lostKeep: Math.round(S.fps * 4) });
+    const dt = trk.lastNow ? t0 - trk.lastNow : 100; trk.lastNow = t0; trk.lastDets = dets;
+    const ev = Core.step(trk, dets, video.videoWidth, video.videoHeight, { mode: S.mode, line: S.line, band: 0.02,
+      maxDist: 0.1, speed: 0.6, maxMissedMs: 1200, lostKeepMs: 4000, minHits: 2, now: t0, dt });
     ev.forEach(() => addEvent('camera'));
     draw();
     $('inView').textContent = dets.length + (dets.length === 1 ? ' person' : ' people') + ' in view';
-    frames.push(performance.now()); frames = frames.filter(f => f > performance.now() - 2000);
-    $('fps').textContent = (frames.length / 2).toFixed(1) + ' checks/s';
+    frames.push(performance.now()); frames = frames.filter(f => f > performance.now() - 3000);
+    const cps = frames.length / 3, el = $('fps');
+    el.textContent = (cps < 3 && frames.length > 6 ? 'Slow tablet: ' : '') + cps.toFixed(1) + ' checks/s';
+    el.classList.toggle('warn', cps < 3 && frames.length > 6);
   }
-  timer = setTimeout(loop, Math.max(0, 1000 / S.fps - (performance.now() - t0)));
+  timer = setTimeout(loop, Math.max(0, 1000 / (S.rate || 30) - (performance.now() - t0)));
 }
 
 function draw() {
@@ -433,7 +517,7 @@ function draw() {
   if (!cv.width) { cv.width = W; cv.height = H; }
   ctx.clearRect(0, 0, W, H);
   const k = W / 640;
-  if (running) trk.tracks.filter(t => t.missed === 0).forEach(t => {
+  if (running) trk.tracks.filter(t => t.seen === trk.lastNow).forEach(t => {
     const col = t.counted ? '#2ec4b6' : '#ffffff';
     ctx.strokeStyle = col; ctx.lineWidth = 3 * k; ctx.strokeRect(t.bx, t.by, t.w, t.h);
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(t.x, t.y, 6 * k, 0, 7); ctx.fill();
@@ -481,11 +565,22 @@ $('startBtn').onclick = start;
 $('addOne').onclick = () => { addEvent('manual'); toast('Added 1 person'); };
 $('undo').onclick = () => { if (!events.length) return toast('Nothing to undo'); const e = events.pop(); saveE(); dashDirty = true; renderCounter(); toast('Removed the count at ' + Core.hm(e.t)); };
 $('loc').value = S.location; $('loc').onchange = () => { S.location = $('loc').value.trim(); saveS(); };
-const showConf = () => $('confVal').textContent = Math.round(S.conf * 100) + '%';
-$('conf').value = S.conf; $('point').value = S.point; $('fpsSel').value = S.fps; $('modelSel').value = S.model; showConf();
-$('conf').oninput = () => { S.conf = +$('conf').value; showConf(); saveS(); };
+const showConf = () => $('confVal').textContent = Math.round(S.conf2 * 100) + '%';
+$('conf').value = S.conf2; $('point').value = S.point; $('fpsSel').value = S.rate; $('modelSel').value = S.model; showConf();
+$('conf').oninput = () => { S.conf2 = +$('conf').value; showConf(); saveS(); };
 $('point').onchange = () => { S.point = $('point').value; saveS(); trk.tracks = []; };
-$('fpsSel').onchange = () => { S.fps = +$('fpsSel').value; saveS(); };
+$('fpsSel').onchange = () => { S.rate = +$('fpsSel').value; saveS(); };
+function showAcc() {
+  $('accYou').textContent = acc.you; $('accApp').textContent = acc.app;
+  $('accPct').textContent = acc.you ? Math.round(acc.app / acc.you * 100) + '%' : '–';
+}
+$('accStart').onclick = () => {
+  acc.on = !acc.on;
+  if (acc.on) { acc.you = 0; acc.app = 0; if (!running) toast('Start the camera too, so the app can count'); }
+  $('accStart').textContent = acc.on ? 'Stop test' : 'Start a new test';
+  $('accBox').hidden = !acc.on && !acc.you; showAcc();
+};
+$('accTap').onclick = () => { if (!acc.on) return toast('Press Start test first'); acc.you++; showAcc(); try { navigator.vibrate && navigator.vibrate(15); } catch (e) {} };
 $('modelSel').onchange = () => { S.model = $('modelSel').value; saveS(); toast('Detector changes next time you start the camera'); };
 $('camSel').onchange = async () => { S.cam = $('camSel').value; saveS(); if (running) { stop(); await start(); } };
 
@@ -594,7 +689,7 @@ $('delRange').onclick = () => {
 setInterval(() => { renderCounter(); if (!$('dashView').hidden) renderDash(); }, 30000);
 renderCounter(); draw();
 show(location.hash === '#dashboard' ? 'dashboard' : 'counter');
-window.__ff = { Core, events: () => events, setEvents: ev => { events = ev; saveE(); renderCounter(); renderDash(); } };
+window.__ff = { Core, trk: () => trk, events: () => events, setEvents: ev => { events = ev; saveE(); renderCounter(); renderDash(); } };
 }
 </script>
 </body>

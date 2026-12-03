@@ -49,9 +49,18 @@ CSV files (saved to the tablet's Downloads folder)
      "Count only people crossing a line", then "Draw count line" and tap its two ends.
    - Type a location name. It goes into every CSV row.
 
+Accuracy
+- The app tracks each person in real time, so slow and fast tablets give similar counts.
+  It still needs at least about 3 checks per second. The Counter screen shows the speed and
+  says "Slow tablet" when it is too low.
+- To measure accuracy, open "Check accuracy", press Start test and tap the yellow button every
+  time a new person comes into view. After 5-10 minutes it shows how many the app found.
+- Two tablets only give the same count if they see the same area from a similar position.
+
 Tips
-- The detector downloads once from the internet when you first start the camera (about 5 MB).
-- People missed when walking fast: set "Detections per second" to 15.
+- The detector downloads once from the internet when you first start the camera (about 7 MB).
+- Detector "Standard" suits most tablets. Try "High accuracy" on a newer tablet that still
+  shows more than 5 checks per second. "Basic" is for very old tablets only.
 - Bags or shadows being counted: raise "Detection confidence". People missed: lower it.
 - Counts are saved in Chrome on that tablet. Clearing Chrome's site data deletes them,
   so download the timestamps CSV regularly as a backup.
